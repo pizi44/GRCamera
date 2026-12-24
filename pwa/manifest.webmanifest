@@ -1,0 +1,26 @@
+{
+  "name": "GR Film Cam — 理光濾鏡專業相機",
+  "short_name": "GR Cam",
+  "description": "致敬理光 Ricoh GR III / IIIx 的專業底片濾鏡相機與 3D LUT 修圖 App，支援即時取景、手動參數、Snap Focus 泛焦與 EXIF 相框匯出。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0b0d",
+  "theme_color": "#0b0b0d",
+  "categories": ["photo", "utilities"],
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

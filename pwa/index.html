@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="description" content="理光 Ricoh GR III / IIIx 風格專業底片濾鏡相機 PWA，支援即時 WebGL 濾鏡、.cube 3D LUT 匯入、手動曝光與 Snap Focus 泛焦、EXIF 相框浮水印，可安裝於 iPhone 主畫面。" />
+  <title>GR Film Cam — 理光濾鏡專業相機</title>
+
+  <!-- iOS Home Screen Web App Meta -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="GR Cam" />
+  <meta name="theme-color" content="#0b0b0d" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+
+  <!-- Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Camera Telemetry Bar -->
+    <header class="top-bar" role="banner">
+      <div class="top-left">
+        <button id="btn-source-mode" class="brand-badge" title="切換來源：相機 / 範例 / 匯入相片">
+          <span class="gr-mark">GR<span class="gr-dot"></span></span>
+          <span id="source-label" class="source-pill">DEMO</span>
+        </button>
+      </div>
+
+      <div class="top-controls" role="toolbar" aria-label="相機快速設定">
+        <button id="btn-aspect" class="hud-chip mono" title="切換畫面比例">3:2</button>
+        <button id="btn-grid" class="hud-chip" title="切換構圖格線">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="3" width="18" height="18" rx="1.5"/>
+            <path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>
+          </svg>
+        </button>
+        <button id="btn-level" class="hud-chip active" title="電子水平儀">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M3 12h6M15 12h6"/>
+            <circle cx="12" cy="12" r="2.2"/>
+          </svg>
+        </button>
+        <button id="btn-compare" class="hud-chip" title="前後原圖對比">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="4" width="18" height="16" rx="1.5"/>
+            <path d="M12 2v20"/>
+          </svg>
+        </button>
+        <button id="btn-install" class="hud-chip icon-accent" title="安裝至 iPhone 主畫面">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 3v12m0 0-4-4m4 4 4-4"/>
+            <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Viewfinder Area -->
+    <main class="viewfinder-stage">
+      <div id="viewfinder-frame" class="viewfinder-frame" data-aspect="3:2">
+        <canvas id="gl-canvas" aria-label="GR 即時濾鏡取景畫面"></canvas>
+        <video id="camera-video" playsinline autoplay muted hidden></video>
+
+        <!-- Composition Grids -->
+        <div id="grid-overlay" class="grid-overlay" data-grid="off" aria-hidden="true"></div>
+
+        <!-- Electronic Horizon Level -->
+        <div id="horizon-overlay" class="horizon-overlay" aria-hidden="true">
+          <div class="horizon-tick left"></div>
+          <div id="horizon-bar" class="horizon-bar"></div>
+          <div class="horizon-tick right"></div>
+          <span id="horizon-deg" class="horizon-deg mono">0.0°</span>
+        </div>
+
+        <!-- Snap Focus Reticle Indicator -->
+        <div id="focus-reticle" class="focus-reticle" hidden>
+          <span class="corner tl"></span><span class="corner tr"></span>
+          <span class="corner bl"></span><span class="corner br"></span>
+        </div>
+
+        <!-- Before / After Drag Handle -->
+        <div id="compare-handle" class="compare-handle" hidden>
+          <span class="compare-tag left">原圖</span>
+          <div class="compare-line">
+            <div class="compare-knob">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="m9 18-6-6 6-6M15 6l6 6-6 6"/>
+              </svg>
+            </div>
+          </div>
+          <span class="compare-tag right">GR 濾鏡</span>
+        </div>
+
+        <!-- Shutter Flash -->
+        <div id="shutter-flash" class="shutter-flash"></div>
+
+        <!-- Live Corner EXIF Info Overlay -->
+        <div class="vf-telemetry top mono">
+          <span id="hud-preset-name">POS · POSITIVE FILM</span>
+          <span id="hud-lut-badge" class="lut-badge" hidden>LUT</span>
+        </div>
+        <div class="vf-telemetry bottom mono">
+          <span id="hud-exposure">f/2.8  1/250  ISO 400  EV 0.0</span>
+          <span id="hud-snap">SNAP 2.5m</span>
+        </div>
+      </div>
+
+      <!-- Focal Length & Source Quick Strip -->
+      <div class="vf-subbar">
+        <div class="focal-switch" role="group" aria-label="焦段裁切">
+          <button class="focal-btn active" data-focal="28">28mm</button>
+          <button class="focal-btn" data-focal="40">40mm</button>
+          <button class="focal-btn" data-focal="50">50mm</button>
+        </div>
+
+        <div class="source-actions">
+          <button id="btn-live-cam" class="mini-btn" title="開啟即時相機">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9">
+              <path d="M4 7h3l2-2h6l2 2h3a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 7z"/>
+              <circle cx="12" cy="13" r="3.4"/>
+            </svg>
+            <span>相機</span>
+          </button>
+          <button id="btn-import-photo" class="mini-btn" title="匯入相片編輯">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9">
+              <rect x="3" y="4" width="18" height="16" rx="2"/>
+              <circle cx="8.5" cy="9.5" r="1.5"/>
+              <path d="m21 15-5-5L5 20"/>
+            </svg>
+            <span>匯入</span>
+          </button>
+          <button id="btn-flip-cam" class="mini-btn icon-only" title="切換前後鏡頭" hidden>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9">
+              <path d="M3 12a9 9 0 0 1 15.4-6.4L21 8"/>
+              <path d="M21 3v5h-5"/>
+              <path d="M21 12a9 9 0 0 1-15.4 6.4L3 16"/>
+              <path d="M8 16H3v5"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <input type="file" id="file-photo-input" accept="image/*" hidden />
+      <input type="file" id="file-lut-input" accept=".cube,.txt" hidden />
+      <input type="file" id="file-recipe-input" accept=".json,application/json" hidden />
+    </main>
+
+    <!-- Bottom Camera Control Deck -->
+    <section class="control-deck" aria-label="底片濾鏡與快門控制">
+      <!-- GR Film Preset Ribbon -->
+      <div class="preset-strip" id="preset-strip" role="listbox" aria-label="理光底片模擬濾鏡"></div>
+
+      <!-- Shutter Row -->
+      <div class="shutter-row">
+        <button id="btn-gallery" class="deck-side-btn" title="底片相簿">
+          <div id="gallery-thumb" class="gallery-thumb">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
+              <rect x="3" y="4" width="18" height="16" rx="2"/>
+              <circle cx="8.5" cy="9.5" r="1.5"/>
+              <path d="m21 16-5-5-6 6"/>
+            </svg>
+          </div>
+          <span class="side-label">相簿 <span id="gallery-count" class="mono">0</span></span>
+        </button>
+
+        <div class="shutter-wrap">
+          <button id="btn-shutter" class="shutter-btn" aria-label="拍照並儲存">
+            <span class="shutter-inner"></span>
+          </button>
+          <span id="shutter-sub" class="shutter-caption mono">SAVE / CAPTURE</span>
+        </div>
+
+        <button id="btn-drawer-toggle" class="deck-side-btn" title="開啟專業調校面板">
+          <div class="tune-icon-box">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
+              <line x1="4" y1="6" x2="20" y2="6"/>
+              <circle cx="9" cy="6" r="2.2" fill="#161619"/>
+              <line x1="4" y1="12" x2="20" y2="12"/>
+              <circle cx="15" cy="12" r="2.2" fill="#161619"/>
+              <line x1="4" y1="18" x2="20" y2="18"/>
+              <circle cx="8" cy="18" r="2.2" fill="#161619"/>
+            </svg>
+          </div>
+          <span class="side-label">配方 · Pro</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Slide-Up Pro Tuning Drawer -->
+    <aside id="pro-drawer" class="pro-drawer" aria-hidden="true">
+      <div class="drawer-handle-row">
+        <div class="drawer-grabber"></div>
+        <div class="drawer-tabs" role="tablist">
+          <button class="drawer-tab active" data-tab="recipe" role="tab">調色配方</button>
+          <button class="drawer-tab" data-tab="lut" role="tab">3D LUT</button>
+          <button class="drawer-tab" data-tab="camera" role="tab">手動參數</button>
+          <button class="drawer-tab" data-tab="frame" role="tab">相框匯出</button>
+        </div>
+        <button id="btn-drawer-close" class="drawer-close" aria-label="關閉面板">✕</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Tab 1: Recipe Sliders -->
+        <div id="tab-recipe" class="tab-panel active">
+          <div class="panel-actions">
+            <button id="btn-reset-params" class="ghost-btn">重置數值</button>
+            <button id="btn-save-recipe" class="primary-btn">儲存自訂配方</button>
+            <button id="btn-export-recipe" class="ghost-btn">匯出 JSON</button>
+            <button id="btn-import-recipe" class="ghost-btn">匯入</button>
+          </div>
+          <p id="preset-description" class="preset-desc"></p>
+          <div id="sliders-grid" class="sliders-grid"></div>
+        </div>
+
+        <!-- Tab 2: .cube 3D LUT -->
+        <div id="tab-lut" class="tab-panel">
+          <div class="lut-card">
+            <div class="lut-card-head">
+              <div>
+                <h3 class="panel-title">自訂 .cube 3D LUT 引擎</h3>
+                <p class="panel-sub">匯入達芬奇 / Lightroom / GR 社群製作的 .cube 檔，即時於 GPU 運算套用。</p>
+              </div>
+              <button id="btn-upload-lut" class="primary-btn">匯入 .cube</button>
+            </div>
+            <div class="lut-status-row">
+              <span id="lut-active-name" class="mono">未載入 LUT</span>
+              <button id="btn-clear-lut" class="ghost-btn" hidden>清除</button>
+            </div>
+            <div class="slider-item">
+              <div class="slider-label-row">
+                <label for="slider-lut-strength">LUT 混合強度</label>
+                <span id="val-lut-strength" class="mono">100%</span>
+              </div>
+              <input id="slider-lut-strength" type="range" min="0" max="1" step="0.01" value="1" />
+            </div>
+          </div>
+
+          <h4 class="mini-heading">內建範例 .cube LUT（點擊立即載入）</h4>
+          <div class="builtin-luts">
+            <button class="lut-preset-btn" data-lut-url="./luts/GR_Positive_Film.cube" data-lut-name="GR Positive Film Classic">
+              <span class="lut-dot" style="background: linear-gradient(135deg,#243b4a,#d47533);"></span>
+              <div>
+                <strong>GR Positive Film Classic</strong>
+                <span class="mono">17³ .cube · 高對比正片</span>
+              </div>
+            </button>
+            <button class="lut-preset-btn" data-lut-url="./luts/GR_Teal_Amber_Night.cube" data-lut-name="GR Night Teal Amber">
+              <span class="lut-dot" style="background: linear-gradient(135deg,#104752,#e29b45);"></span>
+              <div>
+                <strong>GR Night Teal Amber</strong>
+                <span class="mono">17³ .cube · 雨夜青橙電影</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab 3: Manual Pro Controls -->
+        <div id="tab-camera" class="tab-panel">
+          <div class="pro-group">
+            <div class="group-label">Snap Focus 泛焦距離 <span class="mono muted" id="snap-desc">GR 招牌泛焦</span></div>
+            <div id="snap-pills" class="pill-row"></div>
+          </div>
+          <div class="pro-group">
+            <div class="group-label">快門速度 Shutter</div>
+            <div id="shutter-pills" class="pill-row scroll"></div>
+          </div>
+          <div class="pro-group">
+            <div class="group-label">感光度 ISO</div>
+            <div id="iso-pills" class="pill-row scroll"></div>
+          </div>
+          <div class="pro-group">
+            <div class="group-label">白平衡 White Balance</div>
+            <div id="wb-pills" class="pill-row scroll"></div>
+          </div>
+          <div class="pro-group toggle-row">
+            <div>
+              <strong>快門機械音效</strong>
+              <p class="panel-sub">模擬 GR 鏡間快門清脆擊發聲</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="toggle-sound" checked />
+              <span class="track"></span>
+            </label>
+          </div>
+          <div class="pro-group toggle-row">
+            <div>
+              <strong>底片橘色日期浮水印</strong>
+              <p class="panel-sub">在照片右下角壓印 '26 12 24 復古日期</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="toggle-date" />
+              <span class="track"></span>
+            </label>
+          </div>
+          <p class="note-muted">註：瀏覽器安全限制下，iOS Safari PWA 的快門與 ISO 主要作為 EXIF 資訊與曝光補償輔助；完整硬體級鎖定快門/ISO/RAW DNG 拍攝請使用專案中的原生 SwiftUI <code>ios/</code> App。</p>
+        </div>
+
+        <!-- Tab 4: Frame & Export -->
+        <div id="tab-frame" class="tab-panel">
+          <div class="frame-preview-box">
+            <canvas id="frame-preview-canvas"></canvas>
+          </div>
+          <div class="pro-group">
+            <div class="group-label">GR 相框樣式</div>
+            <div id="frame-pills" class="pill-row scroll"></div>
+          </div>
+          <div class="form-row">
+            <label class="field">
+              <span>機型標記</span>
+              <input id="input-model" type="text" value="RICOH GR III" maxlength="24" />
+            </label>
+            <label class="field">
+              <span>拍攝地點 / 備註</span>
+              <input id="input-note" type="text" placeholder="Taipei Street" maxlength="30" />
+            </label>
+          </div>
+          <div class="export-actions">
+            <button id="btn-export-save" class="primary-btn large">儲存至相簿 / 下載高畫質 JPEG</button>
+            <button id="btn-export-share" class="ghost-btn large">透過 iOS 分享選單儲存</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Film Roll Gallery Modal -->
+    <div id="gallery-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="底片相簿" hidden>
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <h2>底片相簿 <span id="modal-gallery-count" class="mono muted">0</span></h2>
+            <p class="panel-sub">所有照片皆本地儲存於您的裝置瀏覽器（IndexedDB）</p>
+          </div>
+          <button id="btn-gallery-close" class="drawer-close" aria-label="關閉相簿">✕</button>
+        </div>
+        <div id="gallery-grid" class="gallery-grid"></div>
+      </div>
+    </div>
+
+    <!-- iOS Install Guide Modal -->
+    <div id="install-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="安裝 GR Cam 至 iPhone" hidden>
+      <div class="modal-card compact">
+        <div class="modal-head">
+          <h2>安裝 GR Cam 至 iPhone</h2>
+          <button id="btn-install-close" class="drawer-close" aria-label="關閉">✕</button>
+        </div>
+        <ol class="install-steps">
+          <li>
+            <span class="step-num mono">1</span>
+            <div>
+              <strong>使用 iPhone Safari 開啟本頁</strong>
+              <p>確認透過 HTTPS 或本地區網位址載入（拍照權限需要安全連線）。</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num mono">2</span>
+            <div>
+              <strong>點擊底部「分享」按鈕</strong>
+              <p>點選方形含向上箭頭圖示，展開 Safari 動作選單。</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num mono">3</span>
+            <div>
+              <strong>選擇「加入主畫面」</strong>
+              <p>點擊右上角「新增」，桌面上會出現霧黑 GR 鏡頭圖示，開啟即為全螢幕離線專業相機！</p>
+            </div>
+          </li>
+        </ol>
+        <div class="install-tip">
+          <strong>想要原生 iOS RAW / 硬體手動快門 ISO？</strong>
+          <p>本專案同時包含完整 SwiftUI + Metal 原生 Xcode 專案（<code>ios/</code>）與 GitHub Actions 自動打包設定，可自行用 Xcode 或 AltStore / SideStore 安裝至 iPhone。</p>
+        </div>
+        <button id="btn-pwa-install" class="primary-btn large" hidden>立即安裝應用程式</button>
+      </div>
+    </div>
+
+    <!-- Save Custom Recipe Modal -->
+    <div id="recipe-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="儲存自訂 GR 配方" hidden>
+      <div class="modal-card compact">
+        <div class="modal-head">
+          <h2>儲存自訂 GR 配方</h2>
+          <button id="btn-recipe-close" class="drawer-close">✕</button>
+        </div>
+        <div class="form-stack">
+          <label class="field">
+            <span>配方名稱</span>
+            <input id="input-recipe-name" type="text" placeholder="例如：台北雨夜正片" maxlength="24" />
+          </label>
+          <label class="field">
+            <span>簡短代號（顯示於底片按鈕）</span>
+            <input id="input-recipe-code" type="text" placeholder="TPN" maxlength="5" />
+          </label>
+          <button id="btn-confirm-save-recipe" class="primary-btn large">確認儲存配方</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Feedback -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="./js/presets.js"></script>
+  <script src="./js/cube-lut.js"></script>
+  <script src="./js/storage.js"></script>
+  <script src="./js/webgl-engine.js"></script>
+  <script src="./js/frame-renderer.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
