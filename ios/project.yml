@@ -19,14 +19,7 @@ targets:
       - path: GRCamera
         excludes:
           - "**/*.md"
-          - "Resources/**"
-    resources:
-      - path: GRCamera/Resources/sample-street.jpg
-      - path: GRCamera/Resources/GR_Positive_Film.cube
-      - path: GRCamera/Resources/GR_Teal_Amber_Night.cube
-      - path: GRCamera/Resources/Assets.xcassets
-    info:
-      path: GRCamera/Resources/Info.plist
+          - "Resources/Info.plist"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.grfilm.grcamera
@@ -37,5 +30,14 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
+        INFOPLIST_FILE: GRCamera/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "GR Cam"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_NSCameraUsageDescription: "GR Cam 需要使用相機權限以進行即時理光底片濾鏡取景、手動快門/ISO 拍攝與 RAW 捕捉。"
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "GR Cam 需要儲存權限以將套用濾鏡與 EXIF 相框的照片寫入您的相簿。"
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "GR Cam 需要讀取相簿權限以匯入相片進行 GR 濾鏡與 3D LUT 調色。"
+        INFOPLIST_KEY_NSMotionUsageDescription: "GR Cam 使用陀螺儀提供即時電子水平儀。"
