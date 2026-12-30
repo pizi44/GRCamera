@@ -8,6 +8,9 @@ on:
       - "ios/**"
       - ".github/workflows/ios-build.yml"
 
+permissions:
+  contents: write
+
 jobs:
   build-ios:
     runs-on: macos-15
@@ -48,3 +51,15 @@ jobs:
           name: GRCamera-iOS-IPA
           path: ios/GRCamera-unsigned.ipa
           retention-days: 30
+
+      - name: Publish .ipa to GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 ios/GRCamera-unsigned.ipa --clobber
+          else
+            gh release create v1.0.0 ios/GRCamera-unsigned.ipa \
+              --title "GR Cam v1.0.0 (iOS Unsigned IPA)" \
+              --notes "完整版原生 SwiftUI + Metal iOS .ipa（5.2 MB，含 AppIcon、.cube 3D LUT、範例照與相機／相簿／陀螺儀權限說明）。可透過 AltStore / SideStore / Sideloadly / TrollStore 側載安裝。"
+          fi
