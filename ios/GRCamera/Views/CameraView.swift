@@ -25,10 +25,6 @@ struct CameraView: View {
     @State private var shutterFlash = false
     @State private var focusPoint: CGPoint?
     @State private var showFocusReticle = false
-    @State private var sampleCIImage: CIImage? = {
-        guard let url = Bundle.main.url(forResource: "sample-street", withExtension: "jpg") else { return nil }
-        return CIImage(contentsOf: url)
-    }()
 
     private let crimson = Color(red: 0.839, green: 0.231, blue: 0.184)
 
@@ -37,41 +33,47 @@ struct CameraView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                // 1. TRUE FULL-SCREEN EDGE-TO-EDGE VIEWFINDER
-                MetalPreviewView(
-                    image: importedCIImage ?? camera.latestCIImage ?? sampleCIImage,
-                    params: params,
-                    lut: activeLUT,
-                    cropZoom: 1.0,
-                    targetAspect: aspect.ratio
-                )
-                .ignoresSafeArea()
-                .gesture(
-                    MagnificationGesture()
-                        .onChanged { value in
-                            camera.updatePinchZoom(scale: value)
+                // 1. TRUE FULL-SCREEN EDGE-TO-EDGE VIEWFINDER (Native Camera Only — No Sample Image)
+                if importedCIImage != nil || camera.latestCIImage != nil {
+                    MetalPreviewView(
+                        image: importedCIImage ?? camera.latestCIImage,
+                        params: params,
+                        lut: activeLUT,
+                        cropZoom: 1.0,
+                        targetAspect: aspect.ratio
+                    )
+                    .ignoresSafeArea()
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                camera.updatePinchZoom(scale: value)
+                            }
+                            .onEnded { _ in
+                                camera.beginPinchZoom()
+                            }
+                    )
+                    .simultaneousGesture(
+                        SpatialTapGesture().onEnded { value in
+                            let loc = value.location
+                            focusPoint = loc
+                            showFocusReticle = true
+                            let nx = min(max(loc.x / max(geo.size.width, 1), 0), 1)
+                            let ny = min(max(loc.y / max(geo.size.height, 1), 0), 1)
+                            camera.focus(at: CGPoint(x: nx, y: ny))
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                showFocusReticle = false
+                            }
                         }
-                        .onEnded { _ in
-                            camera.beginPinchZoom()
-                        }
-                )
-                .simultaneousGesture(
-                    SpatialTapGesture().onEnded { value in
-                        let loc = value.location
-                        focusPoint = loc
-                        showFocusReticle = true
-                        let nx = min(max(loc.x / max(geo.size.width, 1), 0), 1)
-                        let ny = min(max(loc.y / max(geo.size.height, 1), 0), 1)
-                        camera.focus(at: CGPoint(x: nx, y: ny))
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                            showFocusReticle = false
-                        }
-                    }
-                )
+                    )
+                } else {
+                    cameraPermissionOverlay
+                }
 
                 // Subtle translucent aspect-ratio crop frame guides over the full-screen preview
-                aspectGuideOverlay(in: geo.size)
-                    .allowsHitTesting(false)
+                if importedCIImage != nil || camera.latestCIImage != nil {
+                    aspectGuideOverlay(in: geo.size)
+                        .allowsHitTesting(false)
+                }
 
                 gridOverlay
                     .allowsHitTesting(false)
@@ -109,7 +111,7 @@ struct CameraView: View {
                             .padding(.top, 8)
                             .transition(.opacity)
                             .onAppear {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
                                     camera.statusMessage = nil
                                 }
                             }
@@ -166,6 +168,40 @@ struct CameraView: View {
         .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
     }
 
+    // MARK: - Native Camera Permission Prompt
+
+    private var cameraPermissionOverlay: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "camera.aperture")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(.white.opacity(0.88))
+            Text(camera.cameraAuthDenied ? "需要相機與相簿權限" : "正在啟用原生相機…")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+            Text("GR Cam 直接讀取 iPhone 原生鏡頭與 48MP 感光元件，拍攝後自動儲存至相簿。")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.white.opacity(0.65))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+            if camera.cameraAuthDenied {
+                Button {
+                    camera.openAppSettings()
+                } label: {
+                    Text("前往設定開啟權限")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(.white)
+                        .clipShape(Capsule())
+                }
+                .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black)
+    }
+
     // MARK: - Top Translucent HUD
 
     private var floatingTopBar: some View {
@@ -177,7 +213,7 @@ struct CameraView: View {
                         .font(.system(size: 13.5, weight: .bold))
                         .tracking(1.5)
                     Circle().fill(crimson).frame(width: 5, height: 5)
-                    Text(camera.isRunning ? "LIVE" : (importedCIImage != nil ? "EDIT" : "DEMO"))
+                    Text(camera.isRunning ? "LIVE" : (importedCIImage != nil ? "EDIT" : "CAM"))
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)

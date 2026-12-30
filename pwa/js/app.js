@@ -21,12 +21,10 @@
   ];
 
   const state = {
-    sourceMode: 'demo', // 'demo' | 'camera' | 'photo'
+    sourceMode: 'none', // 'none' | 'camera' | 'photo'
     facingMode: 'environment',
     stream: null,
-    demoImg: null,
     importedImg: null,
-    sampleThumbImg: null,
 
     activePresetId: 'pos',
     customRecipes: [],
@@ -216,9 +214,6 @@
     if (state.sourceMode === 'photo' && state.importedImg) {
       return { el: state.importedImg, w: state.importedImg.naturalWidth, h: state.importedImg.naturalHeight, mirror: false };
     }
-    if (state.demoImg && state.demoImg.complete) {
-      return { el: state.demoImg, w: state.demoImg.naturalWidth, h: state.demoImg.naturalHeight, mirror: false };
-    }
     return null;
   }
 
@@ -359,13 +354,24 @@
     if (badge) badge.textContent = state.activeResLabel;
   }
 
+  function syncPermissionOverlay(title, desc) {
+    const ov = $('camera-permission-overlay');
+    if (!ov) return;
+    const hasActiveSource = (state.sourceMode === 'camera' && state.stream) || (state.sourceMode === 'photo' && state.importedImg);
+    ov.hidden = Boolean(hasActiveSource);
+    if (title && $('cam-perm-title')) $('cam-perm-title').textContent = title;
+    if (desc && $('cam-perm-desc')) $('cam-perm-desc').textContent = desc;
+  }
+
   // Camera Control — request native max resolution (up to 48MP 8064×6048)
   async function startCamera(deviceIdOverride = null) {
     stopCamera();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showToast('此瀏覽器或非 HTTPS 連線不支援即時相機，請使用匯入編輯');
+      syncPermissionOverlay('無法直接存取相機', '請確認使用 HTTPS 安全連線（如 iPhone Safari）開啟，或先點「匯入相簿照片」。');
+      showToast('此環境不支援即時相機');
       return;
     }
+    syncPermissionOverlay('正在啟用原生相機…', '請允許瀏覽器存取相機權限，以開啟即時 48MP 原生鏡頭取景。');
     try {
       const videoConstraints = deviceIdOverride
         ? { deviceId: { exact: deviceIdOverride }, width: { ideal: 8064 }, height: { ideal: 6048 } }
@@ -384,13 +390,17 @@
       }
       updateResolutionBadge();
       buildFocalButtons();
+      syncPermissionOverlay();
       updateHUD();
       const s = track?.getSettings?.();
       showToast(s?.width ? `已開啟原生相機（${s.width}×${s.height}）` : '已開啟即時取景相機');
       applyFocusDistanceHint();
     } catch (err) {
       console.warn(err);
-      showToast('無法取得相機權限，已保持範例 / 匯入模式');
+      state.sourceMode = state.importedImg ? 'photo' : 'none';
+      syncPermissionOverlay('需要相機權限', '請點擊下方「啟用相機權限」並在系統視窗允許，或前往「設定 → Safari → 相機」開啟。');
+      updateHUD();
+      showToast('尚未取得相機權限');
     }
   }
 
@@ -595,7 +605,7 @@
       pill.textContent = 'EDIT';
       pill.classList.remove('live');
     } else {
-      pill.textContent = 'DEMO';
+      pill.textContent = 'CAM';
       pill.classList.remove('live');
     }
 
@@ -674,7 +684,7 @@
     flash.classList.add('flash');
     setTimeout(() => flash.classList.remove('flash'), 90);
 
-    const outCanvas = buildFramedExport(2048);
+    const outCanvas = buildFramedExport(8192);
     if (!outCanvas) return;
 
     const thumbCanvas = document.createElement('canvas');
@@ -689,20 +699,19 @@
     const entry = {
       id: `gr_${Date.now()}`,
       createdAt: Date.now(),
-      dataUrl: outCanvas.toDataURL('image/jpeg', 0.92),
+      dataUrl: outCanvas.toDataURL('image/jpeg', 0.95),
       thumbUrl: thumbCanvas.toDataURL('image/jpeg', 0.8),
       presetName: `${preset.code} ${preset.nameZh || preset.name}`,
-      exif: `${focal.label} · ${focal.aperture} · ${state.shutter} · ISO ${state.iso}`
+      exif: `${focal.focalLabel || focal.label} · ${focal.aperture} · ${state.shutter} · ISO ${state.iso} · ${outCanvas.width}×${outCanvas.height}`
     };
 
     try {
       await window.GRStorage.savePhoto(entry);
       state.gallery.unshift(entry);
       updateGalleryBadge();
-      showToast('已儲存至底片相簿');
+      showToast(`已儲存 ${outCanvas.width}×${outCanvas.height} 至相簿`);
     } catch (e) {
       console.warn(e);
-      // Still offer immediate download fallback
       downloadDataUrl(entry.dataUrl, `${entry.id}.jpg`);
       showToast('已直接下載相片');
     }
@@ -813,13 +822,17 @@
     $('btn-source-mode').addEventListener('click', () => {
       if (state.sourceMode === 'camera') {
         stopCamera();
-        state.sourceMode = state.importedImg ? 'photo' : 'demo';
+        state.sourceMode = state.importedImg ? 'photo' : 'none';
+        syncPermissionOverlay();
         updateHUD();
         renderOnce(1.0);
       } else {
         startCamera();
       }
     });
+
+    $('btn-grant-camera')?.addEventListener('click', () => startCamera());
+    $('btn-perm-import')?.addEventListener('click', () => $('file-photo-input').click());
 
     $('btn-aspect').addEventListener('click', () => {
       state.aspectIndex = (state.aspectIndex + 1) % window.GR_ASPECT_RATIOS.length;
@@ -903,6 +916,7 @@
         stopCamera();
         state.importedImg = img;
         state.sourceMode = 'photo';
+        syncPermissionOverlay();
         updateResolutionBadge();
         updateHUD();
         renderOnce(1.0);
@@ -1144,14 +1158,6 @@
     bindEvents();
     initHorizon();
 
-    // Load sample Taipei street photo
-    const demo = new Image();
-    demo.onload = () => {
-      state.demoImg = demo;
-      renderOnce(1.0);
-    };
-    demo.src = './assets/sample-street.jpg';
-
     // Load saved gallery
     try {
       state.gallery = await window.GRStorage.listPhotos();
@@ -1164,6 +1170,9 @@
     }
 
     startLoop();
+
+    // Immediately request native camera permission on launch (no sample photo)
+    startCamera();
   }
 
   init();

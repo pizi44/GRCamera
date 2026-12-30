@@ -6,6 +6,9 @@ import UIKit
 
 final class CameraManager: NSObject, ObservableObject {
     @Published var isAuthorized = false
+    @Published var cameraAuthDenied = false
+    @Published var photoAuthorized = false
+    @Published var photoAuthStatus: PHAuthorizationStatus = .notDetermined
     @Published var isRunning = false
     @Published var latestCIImage: CIImage?
     @Published var lastCapturedImage: UIImage?
@@ -17,7 +20,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var availableLenses: [GRHardwareLens] = [.demoFallback]
     @Published var activeLens: GRHardwareLens = .demoFallback
     @Published var currentZoomFactor: CGFloat = 1.0
-    @Published var activeResolutionText: String = "48MP · 8064×6048"
+    @Published var activeResolutionText: String = "等待相機授權…"
     @Published var isMax48MPEnabled: Bool = true
 
     // Pro manual hardware controls
@@ -51,7 +54,9 @@ final class CameraManager: NSObject, ObservableObject {
 
     override init() {
         super.init()
-        checkAuthorizationAndSetup()
+        photoAuthStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        photoAuthorized = (photoAuthStatus == .authorized || photoAuthStatus == .limited)
+        requestInitialPermissions()
         startMotionLevel()
     }
 
@@ -59,29 +64,63 @@ final class CameraManager: NSObject, ObservableObject {
         motionManager.stopDeviceMotionUpdates()
     }
 
-    private func checkAuthorizationAndSetup() {
+    func requestInitialPermissions() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
-            isAuthorized = true
+            DispatchQueue.main.async {
+                self.isAuthorized = true
+                self.cameraAuthDenied = false
+            }
             sessionQueue.async {
                 self.discoverHardwareLenses()
                 self.configureSession(for: self.activeLens)
             }
+            requestPhotoLibraryPermission()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async {
                     self?.isAuthorized = granted
+                    self?.cameraAuthDenied = !granted
                     if granted {
                         self?.sessionQueue.async {
                             self?.discoverHardwareLenses()
                             self?.configureSession(for: self?.activeLens ?? .demoFallback)
                         }
                     }
+                    // Immediately follow up with native Photo Library permission for saving/importing
+                    self?.requestPhotoLibraryPermission()
                 }
             }
         default:
-            isAuthorized = false
+            DispatchQueue.main.async {
+                self.isAuthorized = false
+                self.cameraAuthDenied = true
+                self.activeResolutionText = "未授權相機"
+            }
+            requestPhotoLibraryPermission()
         }
+    }
+
+    func requestPhotoLibraryPermission() {
+        let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if current == .notDetermined {
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] status in
+                DispatchQueue.main.async {
+                    self?.photoAuthStatus = status
+                    self?.photoAuthorized = (status == .authorized || status == .limited)
+                }
+            }
+        } else {
+            DispatchQueue.main.async {
+                self.photoAuthStatus = current
+                self.photoAuthorized = (current == .authorized || current == .limited)
+            }
+        }
+    }
+
+    func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
     }
 
     // MARK: - Native Hardware Lens Discovery (0.5× / 1× / 2× 48MP crop / 3× / 5×)
@@ -489,11 +528,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func saveToPhotos(image: UIImage, rawURL: URL?) {
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                DispatchQueue.main.async { self.statusMessage = "未取得相簿儲存權限" }
-                return
-            }
+        let performSave = {
             PHPhotoLibrary.shared().performChanges {
                 let req = PHAssetCreationRequest.forAsset()
                 if let jpeg = image.jpegData(compressionQuality: 0.95) {
@@ -506,7 +541,27 @@ final class CameraManager: NSObject, ObservableObject {
                 if let rawURL { try? FileManager.default.removeItem(at: rawURL) }
                 let pxW = Int(image.size.width), pxH = Int(image.size.height)
                 DispatchQueue.main.async {
-                    self?.statusMessage = success ? "已儲存 \(pxW)×\(pxH) 至相簿" : "儲存失敗"
+                    self?.statusMessage = success ? "已儲存 \(pxW)×\(pxH) 至相簿" : "相簿儲存失敗"
+                }
+            }
+        }
+
+        let current = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if current == .authorized || current == .limited {
+            performSave()
+            return
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            DispatchQueue.main.async {
+                self?.photoAuthStatus = status
+                self?.photoAuthorized = (status == .authorized || status == .limited)
+            }
+            if status == .authorized || status == .limited {
+                performSave()
+            } else {
+                if let rawURL { try? FileManager.default.removeItem(at: rawURL) }
+                DispatchQueue.main.async {
+                    self?.statusMessage = "未取得相簿儲存權限，請至設定開啟"
                 }
             }
         }

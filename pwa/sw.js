@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gr-cam-v2';
+const CACHE_NAME = 'gr-cam-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -13,8 +13,6 @@ const ASSETS = [
   './assets/apple-touch-icon.png',
   './assets/icon-192.png',
   './assets/icon-512.png',
-  './assets/sample-street.jpg',
-  './assets/sample-thumb.jpg',
   './luts/GR_Positive_Film.cube',
   './luts/GR_Teal_Amber_Night.cube'
 ];

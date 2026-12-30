@@ -224,6 +224,47 @@ button {
   height: 100%;
 }
 
+/* Native Camera Permission Overlay */
+.cam-perm-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px 32px;
+  text-align: center;
+  background: #060608;
+  color: var(--text-primary);
+}
+.cam-perm-overlay[hidden] {
+  display: none;
+}
+.cam-perm-overlay svg {
+  opacity: 0.82;
+}
+.cam-perm-overlay h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.cam-perm-overlay p {
+  margin: 0;
+  max-width: 300px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.cam-perm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 /* Subtle Aspect Ratio Crop Guide over Full-Screen Live Preview */
 .aspect-guide {
   position: absolute;
