@@ -9,8 +9,7 @@ struct CameraView: View {
     @State private var activePreset: GRFilmPreset = GRFilmPreset.defaults[0]
     @State private var params: GRRecipeParams = GRFilmPreset.defaults[0].params
     @State private var activeLUT: CubeLUT?
-    @State private var aspect: GRAspectRatio = .threeTwo
-    @State private var focal: GRFocalLength = .f28
+    @State private var aspect: GRAspectRatio = .native4x3
     @State private var snap: GRSnapDistance = .m2_5
     @State private var grid: GRGridMode = .off
     @State private var showLevel = true
@@ -24,6 +23,8 @@ struct CameraView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var importedCIImage: CIImage?
     @State private var shutterFlash = false
+    @State private var focusPoint: CGPoint?
+    @State private var showFocusReticle = false
     @State private var sampleCIImage: CIImage? = {
         guard let url = Bundle.main.url(forResource: "sample-street", withExtension: "jpg") else { return nil }
         return CIImage(contentsOf: url)
@@ -32,22 +33,99 @@ struct CameraView: View {
     private let crimson = Color(red: 0.839, green: 0.231, blue: 0.184)
 
     var body: some View {
-        ZStack {
-            Color(red: 0.04, green: 0.04, blue: 0.047).ignoresSafeArea()
+        GeometryReader { geo in
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            VStack(spacing: 10) {
-                topBar
-                viewfinderArea
-                focalAndQuickStrip
-                presetRibbon
-                shutterDeck
+                // 1. TRUE FULL-SCREEN EDGE-TO-EDGE VIEWFINDER
+                MetalPreviewView(
+                    image: importedCIImage ?? camera.latestCIImage ?? sampleCIImage,
+                    params: params,
+                    lut: activeLUT,
+                    cropZoom: 1.0,
+                    targetAspect: aspect.ratio
+                )
+                .ignoresSafeArea()
+                .gesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            camera.updatePinchZoom(scale: value)
+                        }
+                        .onEnded { _ in
+                            camera.beginPinchZoom()
+                        }
+                )
+                .simultaneousGesture(
+                    SpatialTapGesture().onEnded { value in
+                        let loc = value.location
+                        focusPoint = loc
+                        showFocusReticle = true
+                        let nx = min(max(loc.x / max(geo.size.width, 1), 0), 1)
+                        let ny = min(max(loc.y / max(geo.size.height, 1), 0), 1)
+                        camera.focus(at: CGPoint(x: nx, y: ny))
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                            showFocusReticle = false
+                        }
+                    }
+                )
+
+                // Subtle translucent aspect-ratio crop frame guides over the full-screen preview
+                aspectGuideOverlay(in: geo.size)
+                    .allowsHitTesting(false)
+
+                gridOverlay
+                    .allowsHitTesting(false)
+
+                horizonOverlay
+                    .allowsHitTesting(false)
+
+                if showFocusReticle, let pt = focusPoint {
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(Color.green, lineWidth: 1.6)
+                        .frame(width: 66, height: 66)
+                        .position(pt)
+                        .allowsHitTesting(false)
+                }
+
+                Color.white
+                    .opacity(shutterFlash ? 0.85 : 0)
+                    .ignoresSafeArea()
+                    .animation(.easeOut(duration: 0.08), value: shutterFlash)
+                    .allowsHitTesting(false)
+
+                // 2. FLOATING TRANSLUCENT HUD OVERLAYS
+                VStack(spacing: 0) {
+                    floatingTopBar
+                        .padding(.top, geo.safeAreaInsets.top + 6)
+
+                    // Status toast
+                    if let msg = camera.statusMessage {
+                        Text(msg)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(.ultraThinMaterial)
+                            .clipShape(Capsule())
+                            .padding(.top, 8)
+                            .transition(.opacity)
+                            .onAppear {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                                    camera.statusMessage = nil
+                                }
+                            }
+                    }
+
+                    Spacer()
+
+                    floatingBottomDeck
+                        .padding(.bottom, max(geo.safeAreaInsets.bottom, 12) + 6)
+                }
             }
-            .padding(.bottom, 10)
+            .ignoresSafeArea()
         }
         .onAppear { syncCameraState() }
         .onChange(of: params) { _, _ in syncCameraState() }
         .onChange(of: aspect) { _, _ in syncCameraState() }
-        .onChange(of: focal) { _, _ in syncCameraState() }
         .onChange(of: frameStyle) { _, _ in syncCameraState() }
         .onChange(of: showDateStamp) { _, _ in syncCameraState() }
         .onChange(of: customNote) { _, _ in syncCameraState() }
@@ -88,108 +166,126 @@ struct CameraView: View {
         .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
     }
 
-    private var topBar: some View {
-        HStack {
+    // MARK: - Top Translucent HUD
+
+    private var floatingTopBar: some View {
+        VStack(spacing: 6) {
             HStack(spacing: 6) {
-                Text("GR")
-                    .font(.system(size: 14, weight: .bold))
-                    .tracking(1.6)
-                Circle()
-                    .fill(crimson)
-                    .frame(width: 5, height: 5)
-                Text(camera.isRunning ? "LIVE" : (importedCIImage != nil ? "EDIT" : "DEMO"))
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(camera.isRunning ? crimson : Color.white.opacity(0.08))
-                    .clipShape(Capsule())
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .background(Color(white: 0.09))
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
-
-            Spacer()
-
-            HStack(spacing: 6) {
-                Button {
-                    let all = GRAspectRatio.allCases
-                    if let idx = all.firstIndex(of: aspect) {
-                        aspect = all[(idx + 1) % all.count]
-                    }
-                } label: {
-                    Text(aspect.rawValue)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .padding(.horizontal, 9)
-                        .frame(height: 30)
-                        .background(Color(white: 0.09))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                // Brand + live sensor badge
+                HStack(spacing: 6) {
+                    Text("GR")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .tracking(1.5)
+                    Circle().fill(crimson).frame(width: 5, height: 5)
+                    Text(camera.isRunning ? "LIVE" : (importedCIImage != nil ? "EDIT" : "DEMO"))
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(camera.isRunning ? crimson : Color.white.opacity(0.14))
+                        .clipShape(Capsule())
                 }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(Color.black.opacity(0.45))
+                .background(.ultraThinMaterial)
+                .clipShape(Capsule())
 
+                // 48MP / 12MP toggle badge
                 Button {
-                    let all = GRGridMode.allCases
-                    if let idx = all.firstIndex(of: grid) {
-                        grid = all[(idx + 1) % all.count]
-                    }
+                    camera.toggle48MP()
                 } label: {
-                    Image(systemName: "grid")
-                        .font(.system(size: 13))
-                        .frame(width: 30, height: 30)
-                        .background(grid == .off ? Color(white: 0.09) : Color.white.opacity(0.16))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-
-                Button {
-                    showLevel.toggle()
-                } label: {
-                    Image(systemName: "level")
-                        .font(.system(size: 13))
-                        .frame(width: 30, height: 30)
-                        .background(showLevel ? Color.white.opacity(0.16) : Color(white: 0.09))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-
-                Button {
-                    camera.captureRAW.toggle()
-                } label: {
-                    Text("RAW")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    Text(camera.isMax48MPEnabled ? "\(camera.activeLens.megapixels)MP" : "12MP")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 8)
-                        .frame(height: 30)
-                        .background(camera.captureRAW ? crimson : Color(white: 0.09))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .frame(height: 32)
+                        .background(camera.isMax48MPEnabled ? Color.white.opacity(0.22) : Color.black.opacity(0.45))
+                        .clipShape(Capsule())
+                }
+
+                Spacer()
+
+                HStack(spacing: 5) {
+                    Button {
+                        let all = GRAspectRatio.allCases
+                        if let idx = all.firstIndex(of: aspect) {
+                            aspect = all[(idx + 1) % all.count]
+                        }
+                    } label: {
+                        Text(aspect.rawValue)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 8)
+                            .frame(height: 32)
+                            .background(Color.black.opacity(0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+
+                    Button {
+                        let all = GRGridMode.allCases
+                        if let idx = all.firstIndex(of: grid) {
+                            grid = all[(idx + 1) % all.count]
+                        }
+                    } label: {
+                        Image(systemName: "grid")
+                            .font(.system(size: 12.5))
+                            .frame(width: 32, height: 32)
+                            .background(grid == .off ? Color.black.opacity(0.45) : Color.white.opacity(0.22))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+
+                    Button { showLevel.toggle() } label: {
+                        Image(systemName: "level")
+                            .font(.system(size: 12.5))
+                            .frame(width: 32, height: 32)
+                            .background(showLevel ? Color.white.opacity(0.22) : Color.black.opacity(0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+
+                    Button { camera.captureRAW.toggle() } label: {
+                        Text("RAW")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 7)
+                            .frame(height: 32)
+                            .background(camera.captureRAW ? crimson : Color.black.opacity(0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
                 }
             }
             .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+
+            // Secondary telemetry strip showing exact native lens resolution & preset
+            HStack {
+                Text("\(activePreset.code) · \(camera.activeLens.focalText) \(camera.activeLens.apertureText)")
+                Spacer()
+                Text(camera.activeResolutionText)
+            }
+            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.86))
+            .shadow(color: .black.opacity(0.85), radius: 3)
+            .padding(.horizontal, 16)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
     }
 
-    private var viewfinderArea: some View {
-        ZStack {
-            MetalPreviewView(
-                image: importedCIImage ?? camera.latestCIImage ?? sampleCIImage,
-                params: params,
-                lut: activeLUT,
-                cropZoom: focal.cropZoom,
-                targetAspect: aspect.ratio
-            )
-            .aspectRatio(aspect.ratio, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1))
-            .overlay(gridOverlay)
-            .overlay(horizonOverlay)
-            .overlay(telemetryOverlay)
-            .overlay(Color.white.opacity(shutterFlash ? 0.85 : 0).animation(.easeOut(duration: 0.09), value: shutterFlash))
-            .onTapGesture { location in
-                camera.focus(at: CGPoint(x: 0.5, y: 0.5))
+    // MARK: - Subtle Aspect Guide Mask over Full-Screen Preview
+
+    @ViewBuilder
+    private func aspectGuideOverlay(in size: CGSize) -> some View {
+        if let target = aspect.ratio {
+            let portraitTarget = (size.height > size.width && target > 1.0) ? (1.0 / target) : target
+            let screenAspect = size.width / max(size.height, 1)
+            if abs(portraitTarget - screenAspect) > 0.06 {
+                let frameW = (screenAspect > portraitTarget) ? size.height * portraitTarget : size.width
+                let frameH = (screenAspect > portraitTarget) ? size.height : size.width / portraitTarget
+                Rectangle()
+                    .fill(.clear)
+                    .frame(width: frameW, height: frameH)
+                    .overlay(Rectangle().stroke(Color.white.opacity(0.32), lineWidth: 0.7))
+                    .shadow(color: .black.opacity(0.55), radius: 0)
             }
         }
-        .frame(maxHeight: .infinity)
-        .padding(.horizontal, 12)
     }
+
+    // MARK: - Grids & Horizon
 
     @ViewBuilder
     private var gridOverlay: some View {
@@ -214,7 +310,6 @@ struct CameraView: View {
                 }
                 .stroke(Color.white.opacity(0.28), lineWidth: 0.7)
             }
-            .allowsHitTesting(false)
         }
     }
 
@@ -226,167 +321,160 @@ struct CameraView: View {
                 .fill(locked ? Color.green : Color.white.opacity(0.75))
                 .frame(width: 96, height: 1.5)
                 .rotationEffect(.degrees(-min(max(camera.rollDegrees, -25), 25)))
-                .allowsHitTesting(false)
         }
     }
 
-    private var telemetryOverlay: some View {
-        VStack {
-            HStack {
-                Text("\(activePreset.code) · \(activePreset.name.uppercased())")
-                Spacer()
-                if activeLUT != nil {
-                    Text("LUT \(Int(params.lutStrength * 100))%")
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(crimson)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                }
-            }
-            Spacer()
-            HStack {
-                Text("f/2.8  1/\(Int(camera.shutterDenominator))  ISO \(Int(camera.isoValue))  EV \(String(format: "%+.1f", params.ev))")
-                Spacer()
-                Text(snap == .auto ? "AF-S" : "SNAP \(snap.rawValue)")
-            }
-        }
-        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-        .foregroundStyle(.white.opacity(0.9))
-        .shadow(color: .black.opacity(0.8), radius: 4)
-        .padding(9)
-        .allowsHitTesting(false)
-    }
+    // MARK: - Floating Bottom Deck (Hardware Optical Lenses + Presets + Shutter)
 
-    private var focalAndQuickStrip: some View {
-        HStack {
-            HStack(spacing: 2) {
-                ForEach(GRFocalLength.allCases) { f in
-                    Button {
-                        focal = f
-                    } label: {
-                        Text(f.rawValue)
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(focal == f ? Color(white: 0.18) : .clear)
-                            .clipShape(Capsule())
+    private var floatingBottomDeck: some View {
+        VStack(spacing: 11) {
+            // Native Hardware Optical Zoom Selector (0.5× / 1× / 2× / 3× / 5×)
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(camera.availableLenses) { lens in
+                        let selected = (camera.cameraPosition == .back && camera.activeLens.id == lens.id)
+                        Button {
+                            importedCIImage = nil
+                            camera.switchToLens(lens)
+                        } label: {
+                            Text(selected ? "\(lens.label) \(lens.focalMM)mm" : lens.label)
+                                .font(.system(size: 11.5, weight: selected ? .bold : .semibold, design: .monospaced))
+                                .foregroundStyle(selected ? .yellow : .white)
+                                .padding(.horizontal, selected ? 11 : 9)
+                                .frame(height: 30)
+                                .background(selected ? Color.white.opacity(0.22) : .clear)
+                                .clipShape(Capsule())
+                        }
                     }
                 }
-            }
-            .padding(3)
-            .background(Color(white: 0.08))
-            .clipShape(Capsule())
+                .padding(3)
+                .background(Color.black.opacity(0.48))
+                .background(.ultraThinMaterial)
+                .clipShape(Capsule())
 
-            Spacer()
-
-            HStack(spacing: 6) {
-                Button {
-                    showPhotoPicker = true
-                } label: {
-                    Label("匯入", systemImage: "photo")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color(white: 0.09))
-                        .clipShape(Capsule())
+                Button { showPhotoPicker = true } label: {
+                    Image(systemName: "photo")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.black.opacity(0.48))
+                        .clipShape(Circle())
                 }
                 Button {
                     importedCIImage = nil
                     camera.switchCamera()
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 12))
-                        .frame(width: 30, height: 30)
-                        .background(Color(white: 0.09))
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.black.opacity(0.48))
                         .clipShape(Circle())
                 }
             }
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 14)
-    }
 
-    private var presetRibbon: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(presets) { preset in
-                    let isSelected = preset.id == activePreset.id
-                    Button {
-                        activePreset = preset
-                        params = preset.params
-                    } label: {
-                        VStack(spacing: 4) {
-                            Text(preset.code)
-                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .frame(width: 54, height: 34)
-                                .background(isSelected ? Color(white: 0.22) : Color(white: 0.12))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .stroke(isSelected ? crimson : Color.white.opacity(0.12), lineWidth: isSelected ? 1.6 : 1)
-                                )
-                            Text(preset.nameZh)
-                                .font(.system(size: 10))
-                                .foregroundStyle(isSelected ? .white : .gray)
+            // GR Film Preset Ribbon
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(presets) { preset in
+                        let isSelected = preset.id == activePreset.id
+                        Button {
+                            activePreset = preset
+                            params = preset.params
+                        } label: {
+                            VStack(spacing: 3) {
+                                Text(preset.code)
+                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 52, height: 31)
+                                    .background(isSelected ? Color.white.opacity(0.26) : Color.black.opacity(0.45))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(isSelected ? crimson : Color.white.opacity(0.16), lineWidth: isSelected ? 1.6 : 0.8)
+                                    )
+                                Text(preset.nameZh)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
+                                    .shadow(color: .black.opacity(0.8), radius: 2)
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, 14)
             }
-            .padding(.horizontal, 14)
-        }
-    }
 
-    private var shutterDeck: some View {
-        HStack {
-            Group {
-                if let img = camera.lastCapturedImage {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Image(systemName: "photo.on.rectangle")
-                        .foregroundStyle(.gray)
+            // Shutter Row
+            HStack {
+                Group {
+                    if let img = camera.lastCapturedImage {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Image(systemName: "photo.on.rectangle")
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                }
+                .frame(width: 48, height: 48)
+                .background(Color.black.opacity(0.45))
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.26), lineWidth: 1))
+
+                Spacer()
+
+                Button {
+                    shutterFlash = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { shutterFlash = false }
+                    camera.capturePhoto()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .stroke(crimson, lineWidth: 2.2)
+                            .frame(width: 74, height: 74)
+                            .background(Circle().fill(Color.black.opacity(0.28)))
+                        Circle()
+                            .fill(Color(white: 0.95))
+                            .frame(width: 60, height: 60)
+                    }
+                }
+
+                Spacer()
+
+                Button {
+                    showRecipeSheet = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .background(Color.black.opacity(0.45))
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
+                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.26), lineWidth: 1))
                 }
             }
-            .frame(width: 46, height: 46)
-            .background(Color(white: 0.1))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.16), lineWidth: 1))
+            .padding(.horizontal, 26)
 
-            Spacer()
-
-            Button {
-                shutterFlash = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { shutterFlash = false }
-                camera.capturePhoto()
-            } label: {
-                ZStack {
-                    Circle()
-                        .stroke(crimson, lineWidth: 2)
-                        .frame(width: 72, height: 72)
-                    Circle()
-                        .fill(Color(white: 0.94))
-                        .frame(width: 58, height: 58)
-                }
+            // Exposure / Snap footer telemetry
+            HStack {
+                Text("1/\(Int(camera.shutterDenominator))  ISO \(Int(camera.isoValue))  EV \(String(format: "%+.1f", params.ev))")
+                Spacer()
+                Text(snap == .auto ? "AF-S" : "SNAP \(snap.rawValue)")
             }
-
-            Spacer()
-
-            Button {
-                showRecipeSheet = true
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.white)
-                    .frame(width: 46, height: 46)
-                    .background(Color(white: 0.1))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.16), lineWidth: 1))
-            }
+            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.75))
+            .shadow(color: .black.opacity(0.85), radius: 2)
+            .padding(.horizontal, 26)
         }
-        .padding(.horizontal, 26)
-        .padding(.top, 6)
+        .padding(.top, 10)
+        .background(
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.55), .black.opacity(0.78)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+        )
     }
 
     private func syncCameraState() {
@@ -394,7 +482,6 @@ struct CameraView: View {
         camera.activeRecipeName = activePreset.name
         camera.activeLUT = activeLUT
         camera.aspectRatio = aspect
-        camera.focalLength = focal
         camera.frameStyle = frameStyle
         camera.showDateStamp = showDateStamp
         camera.customNote = customNote

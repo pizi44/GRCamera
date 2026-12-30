@@ -32,10 +32,11 @@
           <span class="gr-mark">GR<span class="gr-dot"></span></span>
           <span id="source-label" class="source-pill">DEMO</span>
         </button>
+        <span id="hud-res-badge" class="hud-res-pill mono" title="目前鏡頭讀取解析度">48MP</span>
       </div>
 
       <div class="top-controls" role="toolbar" aria-label="相機快速設定">
-        <button id="btn-aspect" class="hud-chip mono" title="切換畫面比例">3:2</button>
+        <button id="btn-aspect" class="hud-chip mono" title="切換畫面比例">4:3</button>
         <button id="btn-grid" class="hud-chip" title="切換構圖格線">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
             <rect x="3" y="3" width="18" height="18" rx="1.5"/>
@@ -63,11 +64,14 @@
       </div>
     </header>
 
-    <!-- Main Viewfinder Area -->
+    <!-- Main Full-Screen Viewfinder Area -->
     <main class="viewfinder-stage">
-      <div id="viewfinder-frame" class="viewfinder-frame" data-aspect="3:2">
-        <canvas id="gl-canvas" aria-label="GR 即時濾鏡取景畫面"></canvas>
+      <div id="viewfinder-frame" class="viewfinder-frame">
+        <canvas id="gl-canvas" aria-label="GR 即時濾鏡全螢幕取景畫面"></canvas>
         <video id="camera-video" playsinline autoplay muted hidden></video>
+
+        <!-- Aspect Guide Frame over Full-Screen Preview -->
+        <div id="aspect-guide" class="aspect-guide" aria-hidden="true"></div>
 
         <!-- Composition Grids -->
         <div id="grid-overlay" class="grid-overlay" data-grid="off" aria-hidden="true"></div>
@@ -108,18 +112,21 @@
           <span id="hud-lut-badge" class="lut-badge" hidden>LUT</span>
         </div>
         <div class="vf-telemetry bottom mono">
-          <span id="hud-exposure">f/2.8  1/250  ISO 400  EV 0.0</span>
+          <span id="hud-exposure">f/1.8  1/250  ISO 400  EV 0.0</span>
           <span id="hud-snap">SNAP 2.5m</span>
         </div>
       </div>
 
-      <!-- Focal Length & Source Quick Strip -->
+      <input type="file" id="file-photo-input" accept="image/*" hidden />
+      <input type="file" id="file-lut-input" accept=".cube,.txt" hidden />
+      <input type="file" id="file-recipe-input" accept=".json,application/json" hidden />
+    </main>
+
+    <!-- Floating Bottom Camera Control Deck -->
+    <section class="control-deck" aria-label="光學變焦、底片濾鏡與快門控制">
+      <!-- Native Hardware Optical Zoom & Quick Actions -->
       <div class="vf-subbar">
-        <div class="focal-switch" role="group" aria-label="焦段裁切">
-          <button class="focal-btn active" data-focal="28">28mm</button>
-          <button class="focal-btn" data-focal="40">40mm</button>
-          <button class="focal-btn" data-focal="50">50mm</button>
-        </div>
+        <div id="focal-switch" class="focal-switch" role="group" aria-label="原生光學變焦鏡頭"></div>
 
         <div class="source-actions">
           <button id="btn-live-cam" class="mini-btn" title="開啟即時相機">
@@ -147,14 +154,6 @@
           </button>
         </div>
       </div>
-
-      <input type="file" id="file-photo-input" accept="image/*" hidden />
-      <input type="file" id="file-lut-input" accept=".cube,.txt" hidden />
-      <input type="file" id="file-recipe-input" accept=".json,application/json" hidden />
-    </main>
-
-    <!-- Bottom Camera Control Deck -->
-    <section class="control-deck" aria-label="底片濾鏡與快門控制">
       <!-- GR Film Preset Ribbon -->
       <div class="preset-strip" id="preset-strip" role="listbox" aria-label="理光底片模擬濾鏡"></div>
 

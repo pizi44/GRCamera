@@ -350,17 +350,19 @@ window.GR_PRESETS = [
 ];
 
 window.GR_ASPECT_RATIOS = [
+  { id: '4:3', label: '4:3', ratio: 4 / 3, note: '原生感光元件滿畫素（最高 48MP）' },
+  { id: 'full', label: 'FULL', ratio: null, note: '全螢幕滿版視窗' },
   { id: '3:2', label: '3:2', ratio: 3 / 2, note: 'GR 原生全片幅比例' },
-  { id: '4:3', label: '4:3', ratio: 4 / 3, note: '經典數位中畫幅' },
   { id: '1:1', label: '1:1', ratio: 1, note: '方正街拍構圖' },
   { id: '16:9', label: '16:9', ratio: 16 / 9, note: '電影寬銀幕' },
   { id: '65:24', label: 'XPAN', ratio: 65 / 24, note: '寬景全景比例' }
 ];
 
 window.GR_FOCAL_LENGTHS = [
-  { id: '28', label: '28mm', crop: 1.0, model: 'RICOH GR III', aperture: 'f/2.8' },
-  { id: '40', label: '40mm', crop: 1.428, model: 'RICOH GR IIIx', aperture: 'f/2.8' },
-  { id: '50', label: '50mm', crop: 1.785, model: 'RICOH GR III', aperture: 'f/2.8' }
+  { id: '0.5x', label: '0.5×', focalLabel: '13mm', crop: 1.0, model: 'iPhone Ultra Wide', aperture: 'f/2.2', zoom: 0.5 },
+  { id: '1x', label: '1×', focalLabel: '24mm', crop: 1.0, model: 'iPhone Pro Main', aperture: 'f/1.8', zoom: 1.0 },
+  { id: '2x', label: '2×', focalLabel: '48mm', crop: 2.0, model: 'iPhone 48MP Crop', aperture: 'f/1.8', zoom: 2.0 },
+  { id: '3x', label: '3×', focalLabel: '77mm', crop: 3.0, model: 'iPhone Telephoto', aperture: 'f/2.8', zoom: 3.0 }
 ];
 
 window.GR_SNAP_DISTANCES = [

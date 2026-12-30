@@ -17,6 +17,7 @@ final class GRFilterEngine {
         if let device {
             self.ciContext = CIContext(mtlDevice: device, options: [
                 .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                .outputPremultiplied: false,
                 .cacheIntermediates: false
             ])
         } else {
@@ -33,20 +34,22 @@ final class GRFilterEngine {
     ) -> CIImage {
         var img = inputImage
 
-        // 1. Optional focal-length & aspect-ratio center crop
+        // 1. Optional aspect-ratio center crop (keep cropZoom = 1.0 for native optical lenses!)
         if let targetAspect {
             img = centerCrop(img, targetAspect: targetAspect, zoom: cropZoom)
-        } else if cropZoom > 1.01 {
+        } else if cropZoom > 1.005 {
             img = centerCrop(img, targetAspect: img.extent.width / max(img.extent.height, 1), zoom: cropZoom)
         }
 
         let extent = img.extent
+        // Scale spatial filter radii proportionally so 48MP (8064x6048) matches live preview aesthetics 1:1
+        let resScale = max(0.7, Float(max(extent.width, extent.height) / 1600.0))
 
-        // 2. Clarity (subtle local contrast via unsharp mask)
+        // 2. Clarity (resolution-aware local contrast via unsharp mask)
         if abs(params.clarity) > 0.01 {
             let unsharp = CIFilter.unsharpMask()
             unsharp.inputImage = img
-            unsharp.radius = 2.6
+            unsharp.radius = 2.6 * resScale
             unsharp.intensity = Float(params.clarity * 0.9)
             if let out = unsharp.outputImage { img = out }
         }
@@ -144,11 +147,11 @@ final class GRFilterEngine {
             }
         }
 
-        // 11. Optical Halation / Warm Highlight Bloom
+        // 11. Optical Halation / Warm Highlight Bloom (resolution-aware)
         if params.halation > 0.01 {
             let bloom = CIFilter.bloom()
             bloom.inputImage = img
-            bloom.radius = 12.0
+            bloom.radius = 12.0 * resScale
             bloom.intensity = Float(params.halation * 0.42)
             if let out = bloom.outputImage?.cropped(to: extent) {
                 img = out
@@ -178,28 +181,33 @@ final class GRFilterEngine {
             if let out = vig.outputImage { img = out }
         }
 
-        // 14. Organic Film Grain
+        // 14. Organic Film Grain (resolution-aware grain clump size for crisp 48MP prints)
         if params.grain > 0.01 {
-            img = applyGrain(to: img, extent: extent, intensity: params.grain)
+            img = applyGrain(to: img, extent: extent, intensity: params.grain, grainScale: CGFloat(max(1.0, resScale * 0.85)))
         }
 
         return img.cropped(to: extent)
     }
 
+    /// Always outputs UIImage at scale 1.0 so 48MP (8064x6048) pixel dimensions stay exact.
     func renderUIImage(_ ciImage: CIImage) -> UIImage? {
-        guard let cg = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return nil }
-        return UIImage(cgImage: cg)
+        guard let cg = ciContext.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: srgbSpace) else {
+            return nil
+        }
+        return UIImage(cgImage: cg, scale: 1.0, orientation: .up)
     }
 
     private func centerCrop(_ img: CIImage, targetAspect: CGFloat, zoom: CGFloat) -> CIImage {
         let e = img.extent
         let srcAspect = e.width / max(e.height, 1)
+        // Preserve orientation: if source is portrait (< 1) and target is landscape (> 1), match orientation
+        let effectiveTarget = (srcAspect < 1.0 && targetAspect > 1.0) ? (1.0 / targetAspect) : targetAspect
         var cw = e.width
         var ch = e.height
-        if srcAspect > targetAspect {
-            cw = e.height * targetAspect
+        if srcAspect > effectiveTarget {
+            cw = e.height * effectiveTarget
         } else {
-            ch = e.width / targetAspect
+            ch = e.width / effectiveTarget
         }
         cw /= max(zoom, 1.0)
         ch /= max(zoom, 1.0)
@@ -216,7 +224,7 @@ final class GRFilterEngine {
         return dissolve.outputImage ?? overlay
     }
 
-    private func applyGrain(to img: CIImage, extent: CGRect, intensity: Double) -> CIImage {
+    private func applyGrain(to img: CIImage, extent: CGRect, intensity: Double, grainScale: CGFloat) -> CIImage {
         if cachedNoiseImage == nil {
             let noise = CIFilter.randomGenerator().outputImage?
                 .applyingFilter("CIColorMonochrome", parameters: [
@@ -227,7 +235,10 @@ final class GRFilterEngine {
         }
         guard let baseNoise = cachedNoiseImage else { return img }
         let alpha = CGFloat(min(intensity * 0.24, 0.26))
-        let grainOverlay = baseNoise
+        let scaledNoise = grainScale > 1.05
+            ? baseNoise.transformed(by: CGAffineTransform(scaleX: grainScale, y: grainScale))
+            : baseNoise
+        let grainOverlay = scaledNoise
             .cropped(to: extent)
             .applyingFilter("CIColorMatrix", parameters: [
                 "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha)

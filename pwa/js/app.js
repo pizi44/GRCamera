@@ -35,7 +35,11 @@
     lutName: null,
 
     aspectIndex: 0,
-    focalId: '28',
+    focalId: '1x',
+    hardwareLenses: [],
+    activeDeviceId: null,
+    activeResLabel: '48MP',
+    usingHardwareZoom: false,
     gridIndex: 0,
     showLevel: true,
     compareActive: false,
@@ -123,8 +127,13 @@
     return window.GR_ASPECT_RATIOS[state.aspectIndex];
   }
 
+  function getLensList() {
+    return state.hardwareLenses.length > 0 ? state.hardwareLenses : window.GR_FOCAL_LENGTHS;
+  }
+
   function getActiveFocal() {
-    return window.GR_FOCAL_LENGTHS.find((f) => f.id === state.focalId) || window.GR_FOCAL_LENGTHS[0];
+    const list = getLensList();
+    return list.find((f) => f.id === state.focalId) || list.find((f) => f.id === '1x') || list[0];
   }
 
   function applyPreset(presetId, toast = false) {
@@ -161,10 +170,34 @@
     });
   }
 
-  // Sizing & Rendering Loop
-  function syncCanvasSize() {
+  // Sizing & Rendering Loop — Always full-screen edge-to-edge canvas
+  function updateAspectGuide() {
+    const guide = $('aspect-guide');
+    if (!guide) return;
     const aspect = getActiveAspect();
-    vfFrame.style.aspectRatio = `${aspect.ratio}`;
+    if (!aspect.ratio) {
+      guide.classList.add('hidden-guide');
+      return;
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const screenAspect = vw / Math.max(vh, 1);
+    const effective = (vh > vw && aspect.ratio > 1.0) ? (1 / aspect.ratio) : aspect.ratio;
+    if (Math.abs(effective - screenAspect) < 0.05) {
+      guide.classList.add('hidden-guide');
+      return;
+    }
+    guide.classList.remove('hidden-guide');
+    if (screenAspect > effective) {
+      guide.style.height = `${vh}px`;
+      guide.style.width = `${Math.round(vh * effective)}px`;
+    } else {
+      guide.style.width = `${vw}px`;
+      guide.style.height = `${Math.round(vw / effective)}px`;
+    }
+  }
+
+  function syncCanvasSize() {
     const rect = vfFrame.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(2, Math.round(rect.width * dpr));
@@ -173,6 +206,7 @@
       canvas.width = w;
       canvas.height = h;
     }
+    updateAspectGuide();
   }
 
   function getCurrentSource() {
@@ -193,8 +227,10 @@
     const src = getCurrentSource();
     if (!src) return;
     const focal = getActiveFocal();
+    // When live hardware optical zoom / lens switching is active, keep cropZoom = 1.0 (zero software crop)
+    const effectiveZoom = (state.sourceMode === 'camera' && state.usingHardwareZoom) ? 1.0 : (focal.crop || 1.0);
     engine.render(src.el, src.w, src.h, state.params, {
-      cropZoom: focal.crop,
+      cropZoom: effectiveZoom,
       mirror: src.mirror,
       time: timeSec,
       compareX: state.compareActive ? state.compareX : -1.0
@@ -203,7 +239,6 @@
 
   function startLoop() {
     const tick = (now) => {
-      // Animate grain smoothly in live camera mode; static crisp frame otherwise unless dirty
       if (state.sourceMode === 'camera') {
         renderOnce(now * 0.001);
       } else if (now - state.lastFrameTime > 120) {
@@ -215,30 +250,143 @@
     state.rafId = requestAnimationFrame(tick);
   }
 
-  // Camera Control
-  async function startCamera() {
+  // Native Hardware Lens Discovery & Max-Resolution Camera Control
+  function buildFocalButtons() {
+    const wrap = $('focal-switch');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const list = getLensList();
+    list.forEach((lens) => {
+      const b = document.createElement('button');
+      const active = lens.id === state.focalId;
+      b.className = 'focal-btn' + (active ? ' active' : '');
+      b.dataset.focal = lens.id;
+      b.textContent = active && lens.focalLabel ? `${lens.label} ${lens.focalLabel}` : lens.label;
+      b.addEventListener('click', () => selectLens(lens));
+      wrap.appendChild(b);
+    });
+  }
+
+  async function discoverWebLenses(activeTrack) {
+    try {
+      const caps = activeTrack && activeTrack.getCapabilities ? activeTrack.getCapabilities() : {};
+      const devices = navigator.mediaDevices.enumerateDevices
+        ? (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput')
+        : [];
+      const rearDevices = devices.filter((d) => /back|rear|environment|ultra|wide|telephoto/i.test(d.label || ''));
+      const discovered = [];
+
+      // Case 1: browser exposes multiple physical rear cameras by label
+      if (rearDevices.length >= 2) {
+        for (const dev of rearDevices) {
+          const lbl = dev.label || '';
+          if (/ultra\s*wide|0\.5/i.test(lbl)) {
+            discovered.push({ id: dev.deviceId, label: '0.5×', focalLabel: '13mm', deviceId: dev.deviceId, crop: 1.0, model: 'iPhone Ultra Wide', aperture: 'f/2.2', zoom: 1.0, isHardware: true });
+          } else if (/telephoto|3x|5x/i.test(lbl)) {
+            const is5x = /5x/i.test(lbl);
+            discovered.push({ id: dev.deviceId, label: is5x ? '5×' : '3×', focalLabel: is5x ? '120mm' : '77mm', deviceId: dev.deviceId, crop: 1.0, model: 'iPhone Telephoto', aperture: 'f/2.8', zoom: 1.0, isHardware: true });
+          } else if (/back\s*camera|dual|triple|wide/i.test(lbl) && !discovered.some((x) => x.label === '1×')) {
+            discovered.push({ id: dev.deviceId, label: '1×', focalLabel: '24mm', deviceId: dev.deviceId, crop: 1.0, model: 'iPhone Pro Main', aperture: 'f/1.8', zoom: 1.0, isHardware: true });
+          }
+        }
+      }
+
+      // Case 2: browser exposes continuous optical hardware zoom capabilities on track
+      if (discovered.length < 2 && caps.zoom && caps.zoom.max >= 2) {
+        const zMin = caps.zoom.min || 1;
+        const zMax = caps.zoom.max;
+        if (zMin <= 0.6) discovered.push({ id: '0.5x', label: '0.5×', focalLabel: '13mm', crop: 1.0, model: 'Ultra Wide', aperture: 'f/2.2', zoom: zMin, isHardware: true });
+        discovered.push({ id: '1x', label: '1×', focalLabel: '24mm', crop: 1.0, model: 'Main Wide', aperture: 'f/1.8', zoom: 1.0, isHardware: true });
+        if (zMax >= 2) discovered.push({ id: '2x', label: '2×', focalLabel: '48mm', crop: 1.0, model: 'Main 2×', aperture: 'f/1.8', zoom: 2.0, isHardware: true });
+        if (zMax >= 3) discovered.push({ id: '3x', label: '3×', focalLabel: '77mm', crop: 1.0, model: 'Telephoto', aperture: 'f/2.8', zoom: Math.min(3.0, zMax), isHardware: true });
+        if (zMax >= 5) discovered.push({ id: '5x', label: '5×', focalLabel: '120mm', crop: 1.0, model: 'Telephoto 5×', aperture: 'f/2.8', zoom: Math.min(5.0, zMax), isHardware: true });
+      }
+
+      if (discovered.length >= 2) {
+        discovered.sort((a, b) => (parseFloat(a.label) || 1) - (parseFloat(b.label) || 1));
+        state.hardwareLenses = discovered;
+        state.usingHardwareZoom = true;
+        const def = discovered.find((x) => x.label === '1×') || discovered[0];
+        state.focalId = def.id;
+        buildFocalButtons();
+      }
+    } catch {}
+  }
+
+  async function selectLens(lens) {
+    state.focalId = lens.id;
+    state.modelTag = lens.model || 'iPhone Pro';
+    $('input-model').value = state.modelTag;
+    if (state.sourceMode === 'camera') {
+      if (lens.deviceId && lens.deviceId !== state.activeDeviceId) {
+        await startCamera(lens.deviceId);
+        return;
+      }
+      const track = state.stream?.getVideoTracks()?.[0];
+      if (track && lens.isHardware && typeof lens.zoom === 'number') {
+        try {
+          const caps = track.getCapabilities ? track.getCapabilities() : {};
+          if (caps.zoom) {
+            const z = Math.max(caps.zoom.min, Math.min(caps.zoom.max, lens.zoom));
+            await track.applyConstraints({ advanced: [{ zoom: z }] });
+            state.usingHardwareZoom = true;
+          } else {
+            state.usingHardwareZoom = false;
+          }
+        } catch {
+          state.usingHardwareZoom = false;
+        }
+      }
+    }
+    buildFocalButtons();
+    updateHUD();
+    renderOnce(1.0);
+    renderFramePreviewIfOpen();
+    persistSettings();
+  }
+
+  function updateResolutionBadge() {
+    if (state.sourceMode === 'camera' && video.videoWidth > 0) {
+      const mp = ((video.videoWidth * video.videoHeight) / 1_000_000).toFixed(video.videoWidth >= 6000 ? 0 : 1);
+      state.activeResLabel = `${mp}MP`;
+    } else if (state.sourceMode === 'photo' && state.importedImg) {
+      const mp = ((state.importedImg.naturalWidth * state.importedImg.naturalHeight) / 1_000_000).toFixed(1);
+      state.activeResLabel = `${mp}MP`;
+    } else {
+      state.activeResLabel = '48MP';
+    }
+    const badge = $('hud-res-badge');
+    if (badge) badge.textContent = state.activeResLabel;
+  }
+
+  // Camera Control — request native max resolution (up to 48MP 8064×6048)
+  async function startCamera(deviceIdOverride = null) {
     stopCamera();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       showToast('此瀏覽器或非 HTTPS 連線不支援即時相機，請使用匯入編輯');
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: state.facingMode },
-          width: { ideal: 1920 },
-          height: { ideal: 1280 }
-        },
-        audio: false
-      });
+      const videoConstraints = deviceIdOverride
+        ? { deviceId: { exact: deviceIdOverride }, width: { ideal: 8064 }, height: { ideal: 6048 } }
+        : { facingMode: { ideal: state.facingMode }, width: { ideal: 8064 }, height: { ideal: 6048 } };
+      const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
       state.stream = stream;
+      const track = stream.getVideoTracks()[0];
+      state.activeDeviceId = track?.getSettings?.().deviceId || deviceIdOverride || null;
       video.srcObject = stream;
       await video.play();
       state.sourceMode = 'camera';
       $('btn-flip-cam').hidden = false;
       $('btn-live-cam').classList.add('active');
+      if (!deviceIdOverride && state.facingMode === 'environment') {
+        await discoverWebLenses(track);
+      }
+      updateResolutionBadge();
+      buildFocalButtons();
       updateHUD();
-      showToast('已開啟即時取景相機');
+      const s = track?.getSettings?.();
+      showToast(s?.width ? `已開啟原生相機（${s.width}×${s.height}）` : '已開啟即時取景相機');
       applyFocusDistanceHint();
     } catch (err) {
       console.warn(err);
@@ -251,6 +399,7 @@
       state.stream.getTracks().forEach((t) => t.stop());
       state.stream = null;
     }
+    state.activeDeviceId = null;
     video.srcObject = null;
     $('btn-flip-cam').hidden = true;
     $('btn-live-cam').classList.remove('active');
@@ -465,16 +614,20 @@
   }
 
   // Capture & Frame Export
-  function buildFramedExport(maxEdge = 2400) {
+  function buildFramedExport(maxEdge = 8192) {
     const src = getCurrentSource();
     if (!src) return null;
     const aspect = getActiveAspect();
     const focal = getActiveFocal();
     const preset = getActivePreset();
+    const effectiveZoom = (state.sourceMode === 'camera' && state.usingHardwareZoom) ? 1.0 : (focal.crop || 1.0);
+    const effectiveAspect = aspect.ratio
+      ? ((src.h > src.w && aspect.ratio > 1.0) ? (1 / aspect.ratio) : aspect.ratio)
+      : (src.w / Math.max(src.h, 1));
 
     const filteredCanvas = window.GRWebGLEngine.captureToCanvas(src.el, src.w, src.h, state.params, {
-      aspectRatio: aspect.ratio,
-      cropZoom: focal.crop,
+      aspectRatio: effectiveAspect,
+      cropZoom: effectiveZoom,
       mirror: src.mirror,
       lut: state.activeLUT,
       maxEdge,
@@ -484,7 +637,7 @@
     return window.GRFrameRenderer.renderFrame(filteredCanvas, {
       frameStyle: state.frameStyle,
       model: state.modelTag || focal.model,
-      focal: focal.label,
+      focal: focal.focalLabel || focal.label,
       aperture: focal.aperture,
       shutter: `${state.shutter}s`,
       iso: state.iso === 'AUTO' ? '400' : state.iso,
@@ -734,21 +887,7 @@
       ret._timer = setTimeout(() => { ret.hidden = true; }, 1100);
     });
 
-    // Focal length switch
-    document.querySelectorAll('.focal-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.focalId = btn.dataset.focal;
-        const focal = getActiveFocal();
-        state.modelTag = focal.model;
-        $('input-model').value = focal.model;
-        updateHUD();
-        renderOnce(1.0);
-        renderFramePreviewIfOpen();
-        persistSettings();
-      });
-    });
-
-    // Camera / Photo Import / Flip
+    // Photo Import / Flip
     $('btn-live-cam').addEventListener('click', () => startCamera());
     $('btn-flip-cam').addEventListener('click', () => {
       state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
@@ -764,10 +903,11 @@
         stopCamera();
         state.importedImg = img;
         state.sourceMode = 'photo';
+        updateResolutionBadge();
         updateHUD();
         renderOnce(1.0);
         renderFramePreviewIfOpen();
-        showToast('已匯入相片，開始套用 GR 濾鏡');
+        showToast(`已匯入相片（${img.naturalWidth}×${img.naturalHeight}）`);
       };
       img.src = url;
       e.target.value = '';
@@ -937,13 +1077,13 @@
       renderFramePreview();
     });
     $('btn-export-save').addEventListener('click', () => {
-      const out = buildFramedExport(2400);
+      const out = buildFramedExport(8192);
       if (!out) return;
-      downloadDataUrl(out.toDataURL('image/jpeg', 0.94), `GR_${state.activePresetId}_${Date.now()}.jpg`);
-      showToast('已匯出高畫質 EXIF 相框照片');
+      downloadDataUrl(out.toDataURL('image/jpeg', 0.95), `GR_${state.activePresetId}_${Date.now()}.jpg`);
+      showToast(`已匯出高畫質照片（${out.width}×${out.height}）`);
     });
     $('btn-export-share').addEventListener('click', async () => {
-      const out = buildFramedExport(2400);
+      const out = buildFramedExport(8192);
       if (!out) return;
       try { await shareCanvas(out); } catch {}
     });
@@ -982,14 +1122,14 @@
     if (saved) {
       state.activePresetId = saved.activePresetId || 'pos';
       state.aspectIndex = saved.aspectIndex ?? 0;
-      state.focalId = saved.focalId || '28';
+      state.focalId = saved.focalId || '1x';
       state.snapId = saved.snapId || '2.5';
       state.shutter = saved.shutter || '1/250';
       state.iso = saved.iso || '400';
       state.soundOn = saved.soundOn ?? true;
       state.dateStamp = saved.dateStamp ?? false;
       state.frameStyle = saved.frameStyle || 'classic-white';
-      state.modelTag = saved.modelTag || 'RICOH GR III';
+      state.modelTag = saved.modelTag || 'iPhone Pro Main';
     }
     $('toggle-sound').checked = state.soundOn;
     $('toggle-date').checked = state.dateStamp;
@@ -998,6 +1138,8 @@
     buildPresetStrip();
     buildSliders();
     buildOptionPills();
+    buildFocalButtons();
+    updateResolutionBadge();
     applyPreset(state.activePresetId, false);
     bindEvents();
     initHorizon();

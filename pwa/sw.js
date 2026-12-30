@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gr-cam-v1';
+const CACHE_NAME = 'gr-cam-v2';
 const ASSETS = [
   './',
   './index.html',

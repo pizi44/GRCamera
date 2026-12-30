@@ -440,7 +440,7 @@
       cropW = cropW / cropZoom;
       cropH = cropH / cropZoom;
 
-      const maxEdge = opts.maxEdge || 2400;
+      const maxEdge = opts.maxEdge || 8192;
       let outW = Math.round(cropW);
       let outH = Math.round(cropH);
       if (Math.max(outW, outH) > maxEdge) {
@@ -455,6 +455,12 @@
       off.width = outW;
       off.height = outH;
       const engine = new GRWebGLEngine(off);
+      const glMax = engine.gl.getParameter(engine.gl.MAX_TEXTURE_SIZE) || 4096;
+      if (Math.max(off.width, off.height) > glMax) {
+        const gs = glMax / Math.max(off.width, off.height);
+        off.width = Math.round(off.width * gs);
+        off.height = Math.round(off.height * gs);
+      }
       if (opts.lut) engine.setLUT(opts.lut);
       engine.render(source, srcW, srcH, params, {
         cropZoom,

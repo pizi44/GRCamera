@@ -3,8 +3,8 @@ import UIKit
 struct GRFrameMetadata {
     var style: GRFrameStyle = .classicWhite
     var model: String = "RICOH GR III"
-    var focal: String = "28mm"
-    var aperture: String = "f/2.8"
+    var focal: String = "24mm"
+    var aperture: String = "f/1.8"
     var shutter: String = "1/250s"
     var iso: String = "400"
     var recipeName: String = "Positive Film"
@@ -16,9 +16,14 @@ struct GRFrameMetadata {
 enum GRFrameRenderer {
     static func render(image: UIImage, meta: GRFrameMetadata) -> UIImage {
         let imgSize = image.size
+        // CRITICAL for 48MP (8064x6048): force scale = 1.0 so UIGraphicsImageRenderer never multiplies by @3x!
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1.0
+        fmt.opaque = true
+
         guard meta.style != .none else {
             if !meta.showDateStamp { return image }
-            let renderer = UIGraphicsImageRenderer(size: imgSize)
+            let renderer = UIGraphicsImageRenderer(size: imgSize, format: fmt)
             return renderer.image { ctx in
                 image.draw(at: .zero)
                 drawDateStamp(in: ctx.cgContext, rect: CGRect(origin: .zero, size: imgSize), date: meta.date)
@@ -39,7 +44,7 @@ enum GRFrameRenderer {
             ? (meta.style == .filmBorder ? UIColor(red: 0.043, green: 0.043, blue: 0.047, alpha: 1) : UIColor(red: 0.067, green: 0.067, blue: 0.075, alpha: 1))
             : UIColor(red: 0.965, green: 0.961, blue: 0.949, alpha: 1)
 
-        let renderer = UIGraphicsImageRenderer(size: outSize)
+        let renderer = UIGraphicsImageRenderer(size: outSize, format: fmt)
         return renderer.image { ctx in
             let cg = ctx.cgContext
             bgColor.setFill()
@@ -94,9 +99,9 @@ enum GRFrameRenderer {
             let exifSize = exifText.size(withAttributes: exifAttrs)
             exifText.draw(at: CGPoint(x: rightX - exifSize.width, y: centerY - exifSize.height * 0.95), withAttributes: exifAttrs)
 
-            let fmt = DateFormatter()
-            fmt.dateFormat = "yyyy.MM.dd"
-            let dateStr = fmt.string(from: meta.date) as NSString
+            let fmtDate = DateFormatter()
+            fmtDate.dateFormat = "yyyy.MM.dd"
+            let dateStr = fmtDate.string(from: meta.date) as NSString
             let dateSize = dateStr.size(withAttributes: subAttrs)
             dateStr.draw(at: CGPoint(x: rightX - dateSize.width, y: centerY + subSize * 0.25), withAttributes: subAttrs)
         }

@@ -170,40 +170,78 @@ struct GRRecipeExportPayload: Codable {
     var exportedAt: String
 }
 
+/// Represents an actual optical lens (or lossless 2× 48MP sensor crop) discovered on the iPhone hardware.
+struct GRHardwareLens: Identifiable, Equatable {
+    let id: String
+    let label: String              // e.g. "0.5×", "1×", "2×", "3×", "5×"
+    let focalMM: Int               // 35mm equivalent focal length from device optics, e.g. 13, 24, 48, 77, 120
+    let deviceUniqueID: String
+    let zoomFactor: CGFloat        // hardware videoZoomFactor on that physical device
+    let maxWidth: Int32
+    let maxHeight: Int32
+    let aperture: Float
+    let isLosslessSensorCrop: Bool
+
+    var megapixels: Int {
+        Int((Double(maxWidth) * Double(maxHeight) / 1_000_000.0).rounded())
+    }
+
+    var resolutionText: String {
+        "\(megapixels)MP · \(maxWidth)×\(maxHeight)"
+    }
+
+    var apertureText: String {
+        String(format: "f/%.1f", aperture)
+    }
+
+    var focalText: String {
+        "\(focalMM)mm"
+    }
+
+    static let demoFallback = GRHardwareLens(
+        id: "demo_1x",
+        label: "1×",
+        focalMM: 28,
+        deviceUniqueID: "demo",
+        zoomFactor: 1.0,
+        maxWidth: 8064,
+        maxHeight: 6048,
+        aperture: 1.8,
+        isLosslessSensorCrop: false
+    )
+}
+
 enum GRAspectRatio: String, CaseIterable, Identifiable {
+    case native4x3 = "4:3"
+    case full = "FULL"
     case threeTwo = "3:2"
-    case fourThree = "4:3"
     case square = "1:1"
     case wide = "16:9"
     case xpan = "XPAN"
 
     var id: String { rawValue }
-    var ratio: CGFloat {
+
+    /// nil means keep native full-screen or uncropped source aspect.
+    var ratio: CGFloat? {
         switch self {
+        case .native4x3: return 4.0 / 3.0
+        case .full: return nil
         case .threeTwo: return 3.0 / 2.0
-        case .fourThree: return 4.0 / 3.0
         case .square: return 1.0
         case .wide: return 16.0 / 9.0
         case .xpan: return 65.0 / 24.0
         }
     }
-}
 
-enum GRFocalLength: String, CaseIterable, Identifiable {
-    case f28 = "28mm"
-    case f40 = "40mm"
-    case f50 = "50mm"
-
-    var id: String { rawValue }
-    var cropZoom: CGFloat {
+    var note: String {
         switch self {
-        case .f28: return 1.0
-        case .f40: return 1.428
-        case .f50: return 1.785
+        case .native4x3: return "原生 48MP 滿畫素"
+        case .full: return "全螢幕滿版"
+        case .threeTwo: return "GR 經典比例"
+        case .square: return "方正街拍"
+        case .wide: return "電影寬銀幕"
+        case .xpan: return "寬景全景"
         }
-    }
-    var modelName: String {
-        self == .f40 ? "RICOH GR IIIx" : "RICOH GR III"
     }
 }
 

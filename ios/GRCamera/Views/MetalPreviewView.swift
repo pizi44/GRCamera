@@ -6,8 +6,8 @@ struct MetalPreviewView: UIViewRepresentable {
     var image: CIImage?
     var params: GRRecipeParams
     var lut: CubeLUT?
-    var cropZoom: CGFloat
-    var targetAspect: CGFloat
+    var cropZoom: CGFloat = 1.0
+    var targetAspect: CGFloat? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -39,7 +39,7 @@ struct MetalPreviewView: UIViewRepresentable {
         var params = GRRecipeParams()
         var lut: CubeLUT?
         var cropZoom: CGFloat = 1.0
-        var targetAspect: CGFloat = 1.5
+        var targetAspect: CGFloat?
         private let commandQueue = GRFilterEngine.shared.mtlDevice?.makeCommandQueue()
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -49,12 +49,13 @@ struct MetalPreviewView: UIViewRepresentable {
                   let drawable = view.currentDrawable,
                   let cmd = commandQueue?.makeCommandBuffer() else { return }
 
+            // Preview fills edge-to-edge full-screen; aspect guides are drawn as subtle translucent overlays
             let processed = GRFilterEngine.shared.apply(
                 to: src,
                 params: params,
                 lut: lut,
                 cropZoom: cropZoom,
-                targetAspect: targetAspect
+                targetAspect: nil
             )
 
             let drawSize = view.drawableSize
